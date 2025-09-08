@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Sackboy Adventure 3D</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: #000;
+      font-family: Arial, sans-serif;
+    }
+    canvas {
+      display: block;
+    }
+    #menu {
+      position: absolute;
+      top: 0; left: 0; right: 0; bottom: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      background: rgba(0, 0, 0, 0.8);
+      color: white;
+      z-index: 10;
+      text-align: center;
+    }
+    button {
+      padding: 12px 24px;
+      font-size: 18px;
+      border: none;
+      border-radius: 8px;
+      background: #ff9900;
+      color: white;
+      cursor: pointer;
+      margin-top: 20px;
+    }
+    #hud {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      background: rgba(0,0,0,0.5);
+      padding: 10px;
+      border-radius: 6px;
+      color: white;
+      display: none;
+      z-index: 5;
+      font-size: 18px;
+      line-height: 1.4;
+    }
+  </style>
+</head>
+<body>
+  <div id="menu">
+    <h1>Sackboy Adventure 3D</h1>
+    <p>WASD to move, Mouse to look, Space to jump<br>
+    Collect all cart coins to unlock the goal!</p>
+    <button onclick="startGame()">Start Game</button>
+  </div>
+  <div id="hud">
+    Level: 1<br>
+    Cart Coins: 0 / 0
+  </div>
+
+  <!-- Background Music -->
+  <audio id="bgMusic" loop>
+    <source src="https://cdn.pixabay.com/download/audio/2022/08/05/audio_68235dd5d7.mp3?filename=happy-adventure-117163.mp3" type="audio/mpeg">
+  </audio>
+
+  <!-- Three.js Library -->
+  <script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.158.0/examples/js/controls/PointerLockControls.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.158.0/examples/js/loaders/GLTFLoader.js"></script>
+
+  <script>
+    let scene, camera, renderer, controls;
+    let player, floor, goal;
+    let coins = [];
+    let enemies = [];
+    let coinCount = 0;
+    let totalCoins = 0;
+    let velocity = new THREE.Vector3();
+    let canJump = false;
+    const clock = new THREE.Clock();
+
+    let keys = {};
+    let currentLevel = 0;
+    let levels = [];
+    const hud = document.getElementById('hud');
+    const menu = document.getElementById('menu');
+    const bgMusic = document.getElementById('bgMusic');
+
+    // Save and load progress
+    const savedLevel = parseInt(localStorage.getItem("sackboyLevel")) || 0;
+
+    // Define Level Data
+    levels = [
+      {
+        name: "Level 1",
+        floorSize: { x: 200, z: 200 },
+        goalPos: { x: 80, y: 1.5, z: 0 },
+        coinPositions: [
+          { x: 10, y: 1.5, z: 5 },
+          { x: 25, y: 1.5, z: -8 },
+          { x: 40, y: 1.5, z: 12 },
+          { x: 55, y: 1.5, z: -10 },
+          { x: 70, y: 1.5, z: 3 }
+        ],
+        enemies: [
+          { x: 20, y: 1, z: 0, range: 10 },
+          { x: 60, y: 1, z: -5, range: 8 }
+        ]
+      },
+      {
+        name: "Level 2",
+        floorSize: { x: 250, z: 250 },
+        goalPos: { x: 100, y: 1.5, z: 20 },
+        coinPositions: [
+          { x: 15, y: 1.5, z: 10 },
+          { x: 35, y: 1.5, z: -15 },
+          { x: 55, y: 1.5, z: 15 },
+          { x: 75, y: 1.5, z: -20 },
+          { x: 95, y: 1.5, z: 0 },
+          { x: 115, y: 1.5, z: 10 },
+          { x: 135, y: 1.5, z: -10 }
+        ],
+        enemies: [
+          { x: 30, y: 1, z: 0, range: 12 },
+          { x: 90, y: 1, z: 15, range: 10 }
+        ]
+      }
+    ];
+
+    function init() {
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x87ceeb);
+
+      camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+
+      renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      document.body.appendChild(renderer.domElement);
+
+      const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1.2);
+      scene.add(hemiLight);
+
+      const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+      dirLight.position.set(10, 20, 10);
+      scene.add(dirLight);
+
+      controls = new THREE.PointerLockControls(camera, document.body);
+      window.addEventListener('click', () => {
+        if (menu.style.display === "none") controls.lock();
+      });
+
+      window.addEventListener('resize', onWindowResize);
+      document.addEventListener('keydown', e => keys[e.code] = true);
+      document.addEventListener('keyup', e => keys[e.code] = false);
+
+      camera.position.set(0, 2, 5);
+
+      // Load starting level
+      loadLevel(savedLevel);
+    }
+
+    function onWindowResize() {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    // Load Sackboy model
+    function loadSackboy(callback) {
+      const loader = new THREE.GLTFLoader();
+      loader.load(
+        'https://threejs.org/examples/models/gltf/RobotExpressive/RobotExpressive.glb', // placeholder model
+        function(gltf) {
+          const model = gltf.scene;
+          model.scale.set(0.8, 0.8, 0.8);
+          callback(model);
+        }
+      );
+    }
+
+    function loadLevel(levelIndex) {
+      while (scene.children.length > 0) {
+        scene.remove(scene.children[0]);
+      }
+
+      const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1.2);
+      scene.add(hemiLight);
+      const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+      dirLight.position.set(10, 20, 10);
+      scene.add(dirLight);
+
+      currentLevel = levelIndex;
+      const level = levels[levelIndex];
+
+      // Floor
+      const floorGeo = new THREE.BoxGeometry(level.floorSize.x, 1, level.floorSize.z);
+      const floorMat = new THREE.MeshStandardMaterial({ color: 0x228B22 });
+      floor = new THREE.Mesh(floorGeo, floorMat);
+      floor.position.y = -0.5;
+      scene.add(floor);
+
+      // Load Sackboy as player
+      loadSackboy(model => {
+        player = model;
+        player.position.set(0, 1, 0);
+        scene.add(player);
+      });
+
+      // Goal
+      const goalGeo = new THREE.BoxGeometry(3, 3, 3);
+      const goalMat = new THREE.MeshStandardMaterial({ color: 0x00ff00 });
+      goal = new THREE.Mesh(goalGeo, goalMat);
+      goal.position.set(level.goalPos.x, level.goalPos.y, level.goalPos.z);
+      scene.add(goal);
+
+      // Cart Coins
+      coins = [];
+      level.coinPositions.forEach(pos => {
+        const coinGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.1, 32);
+        const coinMat = new THREE.MeshStandardMaterial({
+          color: 0xffd700,
+          emissive: 0xffcc00,
+          metalness: 0.8,
+          roughness: 0.3
+        });
+        const coin = new THREE.Mesh(coinGeo, coinMat);
+        coin.position.set(pos.x, pos.y, pos.z);
+        coin.rotation.x = Math.PI / 2;
+        scene.add(coin);
+        coins.push(coin);
+      });
+
+      // Enemies
+      enemies = [];
+      level.enemies.forEach(pos => {
+        const enemyGeo = new THREE.BoxGeometry(1.5, 1.5, 1.5);
+        const enemyMat = new THREE.MeshStandardMaterial({ color: 0xff0000 });
+        const enemy = new THREE.Mesh(enemyGeo, enemyMat);
+        enemy.position.set(pos.x, pos.y, pos.z);
+        enemy.userData = { originX: pos.x, range: pos.range };
+        scene.add(enemy);
+        enemies.push(enemy);
+      });
+
+      coinCount = 0;
+      totalCoins = level.coinPositions.length;
+      updateHUD();
+    }
+
+    function updateHUD() {
+      hud.innerHTML = `Level: ${currentLevel + 1}<br>Cart Coins: ${coinCount} / ${totalCoins}`;
+    }
+
+    function startGame() {
+      menu.style.display = 'none';
+      hud.style.display = 'block';
+      bgMusic.play();
+      animate();
+    }
+
+    function movePlayer(delta) {
+      const speed = 10;
+
+      if (!player) return;
+
+      if (keys['KeyW']) velocity.z = -speed;
+      if (keys['KeyS']) velocity.z = speed;
+      if (keys['KeyA']) velocity.x = -speed;
+      if (keys['KeyD']) velocity.x = speed;
+
+      if (keys['Space'] && canJump) {
+        velocity.y = 8;
+        canJump = false;
+      }
+
+      velocity.y -= 20 * delta;
+
+      player.position.addScaledVector(velocity, delta);
+
+      if (player.position.y < 1) {
+        player.position.y = 1;
+        velocity.y = 0;
+        canJump = true;
+      }
+
+      velocity.x *= 0.8;
+      velocity.z *= 0.8;
+
+      camera.position.copy(player.position).add(new THREE.Vector3(0, 2, 0));
+      controls.getObject().position.copy(camera.position);
+    }
+
+    function animateCoins(delta) {
+      coins.forEach(coin => {
+        if (coin.visible) {
+          coin.rotation.z += 2 * delta;
+        }
+      });
+    }
+
+    function moveEnemies(delta) {
+      enemies.forEach(enemy => {
+        const range = enemy.userData.range;
+        const originX = enemy.userData.originX;
+        enemy.position.x = originX + Math.sin(Date.now() * 0.001) * range;
+
+        if (player && player.position.distanceTo(enemy.position) < 1.5) {
+          alert("Ouch! You hit an enemy!");
+          restartGame();
+        }
+      });
+    }
+
+    function checkCoins() {
+      coins.forEach(coin => {
+        if (coin.visible && player.position.distanceTo(coin.position) < 1.5) {
+          coin.visible = false;
+          coinCount++;
+          updateHUD();
+        }
+      });
+    }
+
+    function checkGoal() {
+      if (player.position.distanceTo(goal.position) < 2) {
+        if (coinCount === totalCoins) {
+          localStorage.setItem("sackboyLevel", currentLevel + 1);
+          if (currentLevel + 1 < levels.length) {
+            alert(`Level ${currentLevel + 1} complete!`);
+            loadLevel(currentLevel + 1);
+          } else {
+            endGame(true);
+          }
+        } else {
+          alert("Collect all cart coins first!");
+        }
+      }
+    }
+
+    function endGame(win) {
+      menu.style.display = 'flex';
+      hud.style.display = 'none';
+      menu.innerHTML = `
+        <h1>${win ? 'You Win!' : 'Game Over!'}</h1>
+        <p>${win ? 'Congratulations! You collected all cart coins.' : 'Try Again!'}</p>
+        <button onclick="restartGame()">Restart Game</button>
+      `;
+    }
+
+    function restartGame() {
+      localStorage.removeItem("sackboyLevel");
+      window.location.reload();
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const delta = clock.getDelta();
+      movePlayer(delta);
+      animateCoins(delta);
+      moveEnemies(delta);
+      checkCoins();
+      checkGoal();
+
+      renderer.render(scene, camera);
+    }
+
+    init();
+  </script>
+</body>
+</html>
